@@ -1,0 +1,23 @@
+[project]
+name = "calibreslurp"
+version = "0.1.0"
+description = "Spider online Calibre content servers into a local SQLite catalog and download ebooks from it"
+readme = {file = "README.org", content-type = "text/org"}
+authors = [
+    { name = "Brett Viren", email = "brett.viren@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "click>=8.1",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+calibreslurp = "calibreslurp:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"

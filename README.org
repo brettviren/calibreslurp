@@ -1,0 +1,171 @@
+#+title: calibreslurp
+
+Spider online [[https://calibre-ebook.com][Calibre]] content servers into a local SQLite catalog, query
+that catalog, and download ebooks from it.
+
+The Calibre web UI needs JavaScript, but all it does is call the server's
+JSON API (=/ajax/library-info=, =/ajax/search=, =/ajax/books=,
+=/ajax/categories=, =/get/FMT/ID/LIBRARY=).  calibreslurp talks to that API
+directly, so no browser or JS engine is involved.
+
+* Install
+
+#+begin_src shell
+uv sync            # or: pip install -e .
+uv run calibreslurp --help
+#+end_src
+
+* Usage
+
+The catalog defaults to =~/.config/calibreslurp/calibreslurp.db=; override with
+=--db FILE= or =$CALIBRESLURP_DB=.
+
+#+begin_src shell
+calibreslurp add http://24.155.35.111:8080/ --name example --slurp
+calibreslurp add --from-file urls.txt    # bulk add: one URL per line, '#' comments
+calibreslurp sites                       # summary per site
+calibreslurp info example                # libraries, categories, formats, top authors
+calibreslurp check                       # are the sites still up? (exit 1 if not)
+calibreslurp slurp -j 8 --batch 100      # crawl all sites, 8 at a time (resumes if interrupted)
+calibreslurp scrapes example             # crawl history
+
+calibreslurp search author:vonnegut format:epub
+calibreslurp search -s example -L calibre-library 'series:sprawl'
+calibreslurp search stephen king '~tag:horror' --count
+calibreslurp show 319                    # one record + every site providing it
+calibreslurp show 319 --url              # just the book's page URL on each site that has it
+
+calibreslurp download 'isbn:9780440339069' --dest books/
+calibreslurp download author:gibson -f epub -f pdf --dry-run
+#+end_src
+
+** Bulk adding
+=add --from-file FILE= (or =-= for stdin) probes every URL in parallel
+(=--jobs=, default 16) and registers those that answer like a Calibre content
+server.  Bad entries never stop the batch; each is reported and skipped:
+
+| outcome       | meaning                                                             |
+|---------------+---------------------------------------------------------------------|
+| =added=       | registered, with its libraries                                      |
+| =exists=      | URL already registered (no network traffic)                         |
+| =timeout=     | no complete answer within =--timeout= seconds (default 15)          |
+| =unreachable= | DNS failure, connection refused, no route                           |
+| =not-calibre= | answered, but not with Calibre's library-info JSON (404, HTML, huge body) |
+| =tls=         | HTTPS certificate rejected (see =--no-check-certificate=)           |
+| =auth=        | server wants a login (not supported)                                |
+| =invalid=     | unparseable line, non-http(s) scheme, bad port, or several words    |
+
+Timeouts are enforced on total wall-clock time and response size, so a server
+that drips bytes forever is cut off, and a probe stuck in something
+uninterruptible (a DNS lookup) is abandoned after =--timeout= + 15 s.  Exit
+status is 1 if any URL failed; already-registered URLs are not failures.
+=--slurp= then crawls the newly added sites.
+
+** Servers with bad HTTPS certificates
+=add --no-check-certificate= (works with a single URL or =--from-file=) accepts
+self-signed, expired or mismatched certificates.  The choice is stored with the
+site (=site.insecure=), so =check=, =slurp= and =download= keep working without
+repeating the flag; =info SITE= shows when verification is off.  Without the
+flag a certificate failure is reported as =tls= and names the flag.  Only
+certificate verification is skipped; the server must still answer like Calibre.
+Traffic to such a site can be intercepted, so use it only where you accept that.
+
+** Query syntax
+Terms are whitespace separated and all must match (quote phrases).  Bare words
+match title, author, series, tag and publisher.  =field:value= is a
+case-insensitive substring match, =field:=value= is exact, and a leading =~=
+(or =-=, after a =--=) negates.  Fields: =title author tag series publisher lang
+format comments uuid id year site library= and any identifier type
+(=isbn: asin: doi: ...=).  =-s SITE= and =-L LIBRARY= scope the whole query to
+one site or library.
+
+** Downloads
+Without =--format= the best single format is fetched (epub > kepub > azw3 >
+mobi > ...); =-f= (repeatable) picks formats and =--all-formats= takes
+everything.  A book present on several sites is fetched from one that is up,
+falling back to the others on failure.  Files go to =--dest= as
+=Title - Author [ID].fmt=; existing files are skipped unless =--overwrite=.
+
+* Parallel scraping
+=slurp= scrapes up to =--jobs= sites at once (default 8); each individual site
+is still read serially, so no server sees more than one request at a time from
+us.  Every worker thread has its own SQLite connection (WAL mode).  A batch's
+database writes happen inside one =BEGIN IMMEDIATE= transaction, so the
+"does this uuid exist yet?" check and the insert are atomic even when several
+servers mirror the same book.  Fetching happens outside that lock.  One site
+failing never stops the others; the exit status is 1 if any failed.
+
+* Interrupting and resuming
+Ctrl-C (or a network failure, or a killed process) leaves the scrape marked
+=interrupted= and resumable.  With several sites running, the first Ctrl-C
+asks every worker to stop after its current batch (a second one quits
+immediately; any scrape left "running" by a dead process is marked resumable
+next time).  The next =slurp= of that site continues the same scrape, skipping
+books already stamped with its id; =slurp --fresh= abandons it and starts over.
+
+* Choosing --batch
+=--batch= is the number of books requested per =/ajax/books= call (default 50).
+It trades per-request overhead against request size.  Measured against one
+public server (84 ms round trip, ~3.5 KB of JSON per book, mostly the
+description):
+
+| batch | KB/request | books/s | 320 books take |
+|-------+------------+---------+----------------|
+|     1 |          8 |      11 |          28.7s |
+|    10 |         60 |      76 |           4.2s |
+|    25 |        108 |     155 |           2.1s |
+|    50 |        186 |     287 |           1.1s |
+|   100 |        334 |     391 |           0.8s |
+|   200 |        745 |     435 |           0.7s |
+|   320 |       1044 |     499 |           0.6s |
+
+A request costs roughly =round-trip + ~1.7 ms x batch= here, so the fixed
+cost is what batching amortises: gains are steep up to ~50, modest from 50 to
+100 (+36%), and small beyond (+11% for 100 to 200).  Larger batches also help
+more the further away the server is.  Writing to the local database costs
+about 0.12 ms per book however you batch (and ~0.27 ms with a commit per
+book), so it is never the bottleneck.
+
+Guidance:
+- *Smaller (10-25)* for slow, flaky or underpowered servers (a Calibre on a
+  Raspberry Pi with big custom-column libraries can be far slower per book than
+  the 1.7 ms measured above, and a big batch may exceed the 30 s read timeout
+  and then fail repeatedly), or to be gentler: a Calibre server has few worker
+  threads and one large request occupies one for the whole time.  Combine with
+  =--delay= to cap the request rate.  Below ~10, round trips dominate.
+- *Larger (100-200)* for big libraries on fast, reliable servers, especially
+  over high-latency links.  Beyond ~200 there is little to gain.
+- A failed request wastes at most one batch of work, because progress is
+  committed per batch and resume skips what is done; large batches make each
+  failure costlier and progress lines coarser.
+- Batch ids go in the URL (about 5-7 characters each).  A proxy limit of
+  4-8 KB would allow several hundred; if a server rejects a batch with a 4xx
+  (e.g. 414 URI too long), calibreslurp retries that batch one book at a time,
+  slow but working, so lower =--batch= for that server.  (Not tested beyond
+  ~320 ids per request.)
+- =--jobs= multiplies memory only by =jobs x batch x ~4 KB= of JSON: trivial.
+  With many sites, =--jobs= hides per-site latency, so =--batch= matters less.
+
+* Schema
+See [[file:src/calibreslurp/db.py][db.py]] for the full DDL.
+
+| table                            | purpose                                                             |
+|----------------------------------+---------------------------------------------------------------------|
+| =site=                           | known servers; status, last check / last up, Calibre version        |
+| =scrape=                         | one crawl: started/finished, status, resumable, counts, error       |
+| =scrape_library=                 | per-library progress inside a scrape                                |
+| =library=                        | libraries a site serves (a server may host several)                 |
+| =category=, =custom_column=      | library structure found at a server                                 |
+| =book=                           | one record, identified globally by Calibre's =uuid=                 |
+| =book_location=                  | *join table*: library/site that provides a book, remote id, =first_seen=, =last_seen= |
+| =book_format=                    | formats offered at a location (size, mtime, server path)            |
+| =author=, =tag=, =language=, =identifier= + joins | normalised metadata                                |
+
+Because books are keyed on =uuid=, the same book mirrored on several servers is
+one =book= row with several =book_location= rows.  If servers hold different
+revisions, the one with the newest =last_modified= wins.
+
+* Tests
+#+begin_src shell
+uv run pytest      # uses a fake in-process Calibre server, no network
+#+end_src
