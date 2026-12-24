@@ -18,6 +18,7 @@ from . import db as dbm
 from . import download as dl
 from . import query as q
 from .client import CalibreClient, ClientError, book_page_url, default_name, normalize_url
+from .completers import complete_book, complete_format, complete_library, complete_query, complete_site
 from .completions import add_completions
 from .scrape import ScrapeError, Stopped, find_resumable, slurp_site
 
@@ -83,8 +84,10 @@ def resolve_sites(db, refs) -> list:
 
 
 def site_option(f):
-    f = click.option("--library", "-L", help="Restrict to this library (key or name).")(f)
-    return click.option("--site", "-s", help="Restrict to this site (name, id, or URL).")(f)
+    f = click.option("--library", "-L", shell_complete=complete_library,
+                     help="Restrict to this library (key or name).")(f)
+    return click.option("--site", "-s", shell_complete=complete_site,
+                        help="Restrict to this site (name, id, or URL).")(f)
 
 
 def scope_ids(db, site, library):
@@ -249,7 +252,7 @@ def add_many(ctx, db, text, notes, jobs, timeout, insecure, do_slurp):
 
 
 @main.command()
-@click.argument("sites", nargs=-1)
+@click.argument("sites", nargs=-1, shell_complete=complete_site)
 @click.confirmation_option(prompt="Delete the site(s) and every record located only there?")
 @click.pass_context
 def remove(ctx, sites):
@@ -301,7 +304,7 @@ def list_sites(ctx, as_json):
 
 
 @main.command()
-@click.argument("site")
+@click.argument("site", shell_complete=complete_site)
 @click.pass_context
 def info(ctx, site):
     """Show a site's libraries, structure, formats, and top authors/tags."""
@@ -350,7 +353,7 @@ def info(ctx, site):
 
 
 @main.command()
-@click.argument("sites", nargs=-1)
+@click.argument("sites", nargs=-1, shell_complete=complete_site)
 @click.option("--timeout", default=10.0, show_default=True, help="Seconds to wait per site.")
 @click.pass_context
 def check(ctx, sites, timeout):
@@ -379,9 +382,10 @@ def check(ctx, sites, timeout):
 
 
 @main.command()
-@click.argument("sites", nargs=-1)
+@click.argument("sites", nargs=-1, shell_complete=complete_site)
 @click.option("--fresh", is_flag=True, help="Start a new scrape instead of resuming an interrupted one.")
-@click.option("--library", "-L", multiple=True, help="Only these libraries (repeatable).")
+@click.option("--library", "-L", multiple=True, shell_complete=complete_library,
+              help="Only these libraries (repeatable).")
 @click.option("--jobs", "-j", default=8, show_default=True, type=click.IntRange(min=1),
               help="Sites to scrape at the same time (each site is still scraped serially).")
 @click.option("--batch", default=50, show_default=True, type=click.IntRange(min=1),
@@ -482,7 +486,7 @@ def slurp(ctx, sites, fresh, library, jobs, batch, delay):
 
 
 @main.command()
-@click.argument("site", required=False)
+@click.argument("site", required=False, shell_complete=complete_site)
 @click.pass_context
 def scrapes(ctx, site):
     """Show scrape history (start/finish times, state, resumability)."""
@@ -515,7 +519,7 @@ def _authors(b):
 
 
 @main.command(context_settings={"ignore_unknown_options": True})
-@click.argument("query", nargs=-1, type=click.UNPROCESSED)
+@click.argument("query", nargs=-1, type=click.UNPROCESSED, shell_complete=complete_query)
 @site_option
 @click.option("--sort", "order", type=click.Choice(list(q.ORDERS)), default="title", show_default=True)
 @click.option("--limit", "-n", default=50, show_default=True, help="Max results (0 = all).")
@@ -553,7 +557,7 @@ def search(ctx, query, site, library, order, limit, as_json, count_only):
 
 
 @main.command()
-@click.argument("book_id", type=int)
+@click.argument("book_id", type=int, shell_complete=complete_book)
 @click.option("--url", "urls", is_flag=True,
               help="Instead of the summary, print the URL of the book's page on each site "
                    "that has it, one per line (sites that are up first).")
@@ -593,9 +597,9 @@ def show(ctx, book_id, urls):
 
 
 @main.command(context_settings={"ignore_unknown_options": True})
-@click.argument("query", nargs=-1, type=click.UNPROCESSED)
+@click.argument("query", nargs=-1, type=click.UNPROCESSED, shell_complete=complete_query)
 @site_option
-@click.option("--format", "-f", "formats", multiple=True,
+@click.option("--format", "-f", "formats", multiple=True, shell_complete=complete_format,
               help="Format(s) to fetch, repeatable (default: best single format).")
 @click.option("--all-formats", is_flag=True, help="Fetch every available format.")
 @click.option("--dest", "-d", type=click.Path(file_okay=False, path_type=Path), default=Path("."),

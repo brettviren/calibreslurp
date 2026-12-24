@@ -98,6 +98,10 @@ calibreslurp completions -s zsh -o ~/.zfunc/_calibreslurp
 For zsh, put =fpath+=~/.zfunc= before =compinit= in =~/.zshrc=.  An existing
 file is only overwritten with =-f/--force=.
 
+Sites, libraries, formats and book ids complete from the catalog, as do query
+field names and the values of =format:=, =lang:=, =site:=, =library:= and
+(one-word) =tag:=.  At most 200 tags or ids are offered.
+
 * Parallel scraping
 =slurp= scrapes up to =--jobs= sites at once (default 8); each individual site
 is still read serially, so no server sees more than one request at a time from
