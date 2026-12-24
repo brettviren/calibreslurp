@@ -18,6 +18,7 @@ from . import db as dbm
 from . import download as dl
 from . import query as q
 from .client import CalibreClient, ClientError, book_page_url, default_name, normalize_url
+from .completions import add_completions
 from .scrape import ScrapeError, Stopped, find_resumable, slurp_site
 
 
@@ -112,6 +113,9 @@ def main(ctx, db_path):
     """
     ctx.ensure_object(dict)
     ctx.obj["db_path"] = db_path
+
+
+add_completions(main, "calibreslurp")
 
 
 # ---------------------------------------------------------------- sites

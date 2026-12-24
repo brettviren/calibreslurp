@@ -169,3 +169,35 @@ def test_book_page_url_quoting():
     from calibreslurp.client import book_page_url
     assert book_page_url("http://h/calibre/", "My Lib&x", 5) == \
         "http://h/calibre/#book_id=5&library_id=My%20Lib%26x&panel=book_details"
+
+
+def test_completions_command(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "conf"))
+    monkeypatch.delenv("CALIBRESLURP_DB", raising=False)
+    # Generating completions must not open the catalog, even a broken one.
+    bad = tmp_path / "bad.db"
+    bad.write_text("not a database")
+    invoke = CliRunner().invoke
+
+    res = invoke(main, ["--db", str(bad), "completions", "-s", "bash"])
+    assert res.exit_code == 0, res.output
+    assert "_CALIBRESLURP_COMPLETE=bash_complete" in res.output
+
+    out = tmp_path / "x" / "_calibreslurp"
+    assert invoke(main, ["completions", "-s", "zsh", "-o", str(out)]).exit_code == 0
+    assert out.read_text().startswith("#compdef calibreslurp")
+    res = invoke(main, ["completions", "-s", "zsh", "-o", str(out)])
+    assert res.exit_code != 0 and "--force" in res.output
+    assert invoke(main, ["completions", "-s", "zsh", "-o", str(out), "-f"]).exit_code == 0
+
+    res = invoke(main, ["completions", "-s", "fish", "-i"])
+    path = tmp_path / "conf" / "fish" / "completions" / "calibreslurp.fish"
+    assert res.exit_code == 0 and res.output.strip() == str(path)
+    assert "fish_complete" in path.read_text()
+
+    res = invoke(main, ["completions", "-s", "bash", "-i"])
+    assert res.output.strip() == str(tmp_path / "data" / "bash-completion" / "completions" / "calibreslurp")
+    assert invoke(main, ["completions", "-s", "zsh", "-i"]).exit_code != 0
+    assert invoke(main, ["completions", "-s", "bash", "-i", "-o", str(out)]).exit_code != 0
+    assert not (tmp_path / "conf" / "calibreslurp").exists()
